@@ -21,6 +21,15 @@ Run the review count script:
 npm run review-count
 ```
 
+## Configure Target Place URL
+
+The Google Maps place URL lives in:
+
+- `src/placeUrl.js`
+
+You can edit `PLACE_URL` in that file to point to any Google Maps place URL (`https://.../maps/place/...`).
+If you want a reliability backup, you can also edit `FALLBACK_PLACE_URL`.
+
 ## Test
 
 ```bash

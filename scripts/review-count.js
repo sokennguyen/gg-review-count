@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 
 import { parseReviewCountFromText } from "../src/reviewParser.js";
+import { FALLBACK_PLACE_URL, PLACE_URL } from "../src/placeUrl.js";
 
 const EXIT_USAGE = 1;
 const EXIT_EXTRACTION = 2;
 const EXIT_BLOCKED = 3;
-const PLACE_URL =
-  "https://www.google.com/maps/place/Hanki/@66.4978128,25.7269757,17z/data=!3m1!4b1!4m6!3m5!1s0x442b4bcfc54fb977:0xc1bb724651b22da2!8m2!3d66.4978107!4d25.7295506!16s%2Fg%2F11ftndwd91?entry=ttu&g_ep=EgoyMDI2MDMwMS4xIKXMDSoASAFQAw%3D%3D";
 
 class BlockedError extends Error { }
 class ExtractionError extends Error { }
@@ -288,8 +287,11 @@ async function run() {
   }
 
   const { options } = parsed;
-  if (!isSupportedMapsPlaceUrl(PLACE_URL)) {
-    console.error("URL must be an https Google Maps place URL.");
+  const placeUrls = [PLACE_URL, FALLBACK_PLACE_URL]
+    .filter((url) => typeof url === "string" && url.trim().length > 0);
+
+  if (placeUrls.length === 0 || !placeUrls.every(isSupportedMapsPlaceUrl)) {
+    console.error("Configured URL must be an https Google Maps place URL.");
     return EXIT_USAGE;
   }
 
@@ -316,51 +318,56 @@ async function run() {
       Object.defineProperty(navigator, "plugins", { get: () => [1, 2, 3, 4, 5] });
     });
     const page = await context.newPage();
-    const targetUrl = new URL(PLACE_URL);
-    targetUrl.searchParams.set("hl", "en");
+    let finalError = new ExtractionError("Unable to extract review count from page.");
 
-    for (let attempt = 0; attempt <= options.retries; attempt += 1) {
-      try {
-        await page.goto(targetUrl.toString(), {
-          waitUntil: "domcontentloaded",
-          timeout: options.timeoutMs
-        });
+    for (const configuredUrl of placeUrls) {
+      const targetUrl = new URL(configuredUrl);
+      targetUrl.searchParams.set("hl", "en");
 
-        const result = await extractReviewCount(page);
-        const count = Number.isInteger(result.count) && result.count > 0
-          ? result.count
-          : null;
-        if (!Number.isInteger(count) || count <= 0) {
-          throw new ExtractionError("Unable to extract review count from page.");
-        }
-        console.log(count);
-        return 0;
-      } catch (error) {
-        if (error instanceof BlockedError) {
-          console.error(error.message);
-          return EXIT_BLOCKED;
-        }
+      for (let attempt = 0; attempt <= options.retries; attempt += 1) {
+        try {
+          await page.goto(targetUrl.toString(), {
+            waitUntil: "domcontentloaded",
+            timeout: options.timeoutMs
+          });
 
-        const isLastAttempt = attempt === options.retries;
-        if (isLastAttempt) {
-          if (error.name === "TimeoutError") {
-            console.error("Navigation timed out.");
+          const result = await extractReviewCount(page);
+          const count = Number.isInteger(result.count) && result.count > 0
+            ? result.count
+            : null;
+          if (!Number.isInteger(count) || count <= 0) {
+            throw new ExtractionError("Unable to extract review count from page.");
+          }
+          console.log(count);
+          return 0;
+        } catch (error) {
+          if (error instanceof BlockedError) {
+            console.error(error.message);
             return EXIT_BLOCKED;
           }
 
-          if (error instanceof ExtractionError) {
-            console.error(error.message);
-            return EXIT_EXTRACTION;
+          const isLastAttemptForUrl = attempt === options.retries;
+          if (!isLastAttemptForUrl) {
+            await page.waitForTimeout(1000 * (attempt + 1));
+            continue;
           }
 
-          console.error(`Unhandled failure: ${error.message}`);
-          return EXIT_EXTRACTION;
+          finalError = error;
         }
-
-        await page.waitForTimeout(1000 * (attempt + 1));
       }
     }
 
+    if (finalError.name === "TimeoutError") {
+      console.error("Navigation timed out.");
+      return EXIT_BLOCKED;
+    }
+
+    if (finalError instanceof ExtractionError) {
+      console.error(finalError.message);
+      return EXIT_EXTRACTION;
+    }
+
+    console.error(`Unhandled failure: ${finalError.message}`);
     return EXIT_EXTRACTION;
   } finally {
     if (browser) {
