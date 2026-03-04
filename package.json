@@ -1,0 +1,13 @@
+{
+  "name": "gg-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "review-count": "node scripts/review-count.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "^1.52.0"
+  }
+}
